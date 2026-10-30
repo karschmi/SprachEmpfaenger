@@ -1,0 +1,9 @@
+faster-whisper
+av            # resampling; already a faster-whisper dependency, pinned here as we use it directly
+onnxruntime   # Silero VAD used by faster-whisper's vad_filter
+sounddevice
+numpy
+keyboard
+pyperclip
+pystray
+Pillow

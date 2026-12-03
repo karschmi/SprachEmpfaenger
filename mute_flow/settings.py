@@ -11,8 +11,9 @@ from mute_flow.paths import DATA_DIR
 PATH = DATA_DIR / "settings.json"
 
 _DEFAULTS: dict = {
-    "mic": None,    # device name substring, or None to follow config.MIC_DEVICE_NAMES
-    "terms": None,  # None = use vocabulary.DEFAULT_TERMS
+    "mic": None,             # device name substring, or None to follow config.MIC_DEVICE_NAMES
+    "terms": None,           # None = use vocabulary.DEFAULT_TERMS
+    "mistral_api_key": None, # Mistral API key; MISTRAL_API_KEY env var also works
 }
 
 _data: dict = dict(_DEFAULTS)

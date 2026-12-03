@@ -1,6 +1,7 @@
 """App configuration - plain constants for now."""
 
 TOGGLE_HOTKEY = "ctrl+<"
+VISION_HOTKEY = "ctrl+alt+<"  # screenshot a region + ask Mistral about it with your voice
 WHISPER_MODEL_SIZE = "small"
 WHISPER_LANGUAGE = "en"  # None = let Whisper detect the language per utterance
 

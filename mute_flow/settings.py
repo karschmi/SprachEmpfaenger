@@ -5,9 +5,10 @@ editor, this holds what the running app changed.
 """
 
 import json
-from pathlib import Path
 
-PATH = Path(__file__).resolve().parent.parent / "settings.json"
+from mute_flow.paths import DATA_DIR
+
+PATH = DATA_DIR / "settings.json"
 
 _DEFAULTS: dict = {
     "mic": None,    # device name substring, or None to follow config.MIC_DEVICE_NAMES

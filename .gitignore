@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 *.wav
 settings.json
+
+# PyInstaller build output
+build/
+dist/
+mute_flow.log

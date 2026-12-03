@@ -133,7 +133,7 @@ class SettingsWindow:
         if self._is_busy():
             self._status.config(text="Busy - finish the current recording first.")
             return
-        self._resolve(None)
+        self._resolve(None)  # also re-selects the mic from the refreshed list
         self._reload_fields()
         self._status.config(text="Rescanned.")
 

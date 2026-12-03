@@ -1,10 +1,35 @@
 """Local speech-to-text via faster-whisper."""
 
-import numpy as np
-from faster_whisper import WhisperModel
+import glob
+import os
+import site
+import sys
 
-from mute_flow import config, vocabulary
-from mute_flow.audio import TARGET_RATE, resample
+
+def _register_cuda_dlls() -> None:
+    """Makes the pip-installed CUDA runtime (nvidia-cublas / nvidia-cudnn) findable on Windows.
+
+    Must run before ctranslate2 is imported, or cublas64_12.dll is not found.
+    """
+    if not hasattr(os, "add_dll_directory"):
+        return
+    if getattr(sys, "frozen", False):
+        # PyInstaller bundle: MuteFlow.spec copies the CUDA DLLs into the bundle root.
+        os.add_dll_directory(sys._MEIPASS)
+        return
+    for site_dir in site.getsitepackages():
+        for bin_dir in glob.glob(os.path.join(site_dir, "nvidia", "*", "bin")):
+            os.add_dll_directory(bin_dir)
+            os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
+
+
+_register_cuda_dlls()
+
+import numpy as np  # noqa: E402
+from faster_whisper import WhisperModel  # noqa: E402
+
+from mute_flow import config, vocabulary  # noqa: E402
+from mute_flow.audio import TARGET_RATE, resample  # noqa: E402
 
 MIN_DURATION = 0.25  # shorter than this is a mis-press, not speech
 SILENCE_PEAK = 0.005  # below this the mic captured nothing usable
@@ -14,14 +39,26 @@ _model: WhisperModel | None = None
 
 def load_model(
     model_size: str = config.WHISPER_MODEL_SIZE,
-    device: str = "cpu",
-    compute_type: str = "int8",
+    device: str = "cuda",
+    compute_type: str = "float16",
 ) -> WhisperModel:
-    """Loads the model once and caches it; call this at startup, not per-utterance."""
+    """Loads the model once and caches it; call this at startup, not per-utterance.
+
+    Falls back to CPU/int8 if CUDA is unavailable, so the app still works without a GPU.
+    """
     global _model
     if _model is None:
         print(f"Loading faster-whisper model '{model_size}' ({device}/{compute_type})...")
-        _model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        try:
+            _model = WhisperModel(model_size, device=device, compute_type=compute_type)
+            # Run a tiny inference now: a missing CUDA library often only fails here.
+            list(_model.transcribe(np.zeros(TARGET_RATE // 4, dtype=np.float32))[0])
+        except Exception as e:
+            if device == "cpu":
+                raise
+            print(f"[warn] CUDA unavailable ({e}); falling back to CPU.")
+            device, compute_type = "cpu", "int8"
+            _model = WhisperModel(model_size, device=device, compute_type=compute_type)
         print("Model loaded.")
     return _model
 

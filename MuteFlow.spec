@@ -31,6 +31,20 @@ for package in (
     binaries += package_binaries
     hiddenimports += package_hiddenimports
 
+# The CUDA runtime that faster-whisper needs for GPU transcription comes from the pip
+# packages nvidia-cublas-cu12 and nvidia-cudnn-cu12. They are plain DLL folders, not
+# packages PyInstaller traces, so copy their DLLs into the bundle root where the frozen
+# app can load them. Without this the .exe silently falls back to CPU.
+import glob
+import os
+import site
+
+for site_dir in site.getsitepackages():
+    if site_dir.endswith("site-packages"):
+        for bin_dir in glob.glob(os.path.join(site_dir, "nvidia", "*", "bin")):
+            for dll in glob.glob(os.path.join(bin_dir, "*.dll")):
+                binaries.append((dll, "."))
+
 a = Analysis(
     ["app.py"],
     pathex=[],

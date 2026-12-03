@@ -1,5 +1,8 @@
 """Microphone capture to an in-memory buffer."""
 
+import contextlib
+import ctypes
+import os
 import threading
 
 import av
@@ -16,6 +19,27 @@ SAMPLE_RATE = TARGET_RATE  # kept for the standalone scripts below
 _HOSTAPI_PREFERENCE = ("wasapi", "directsound", "mme", "wdm-ks")
 
 _WARMUP_TIMEOUT = 2.0
+
+
+@contextlib.contextmanager
+def _com_guard():
+    """Initializes COM on the calling thread for the duration of the block.
+
+    WASAPI needs an initialized COM apartment on every thread that starts or stops
+    a stream. PortAudio initializes COM only on the thread that called Pa_Initialize
+    (the main thread), so opening a stream from one of the app's worker threads fails
+    with "Unanticipated host error [PaErrorCode -9999] ... WdmSyncIoctl GLE = 0x490".
+    No-op off Windows.
+    """
+    if os.name != "nt":
+        yield
+        return
+    hr = ctypes.windll.ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
+    try:
+        yield
+    finally:
+        if hr == 0:  # S_OK: this call initialized COM, so it also uninitializes it
+            ctypes.windll.ole32.CoUninitialize()
 
 
 def refresh_devices() -> None:
@@ -207,22 +231,24 @@ class Recorder:
         """
         self._chunks = []
         self._first_audio.clear()
-        self.capture_rate, channels = _negotiate_format(self.device)
-        self._stream = sd.InputStream(
-            samplerate=self.capture_rate,
-            channels=channels,
-            dtype="float32",
-            device=self.device,
-            callback=self._on_audio,
-        )
-        self._stream.start()
+        with _com_guard():
+            self.capture_rate, channels = _negotiate_format(self.device)
+            self._stream = sd.InputStream(
+                samplerate=self.capture_rate,
+                channels=channels,
+                dtype="float32",
+                device=self.device,
+                callback=self._on_audio,
+            )
+            self._stream.start()
         if not self._first_audio.wait(warmup_timeout):
             print(f"[warn] no audio yet from {device_label(self.device)}; recording anyway.")
 
     def stop(self) -> np.ndarray:
         if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
+            with _com_guard():
+                self._stream.stop()
+                self._stream.close()
             self._stream = None
         chunks, self._chunks = self._chunks, []
         if not chunks:
@@ -236,6 +262,26 @@ class Recorder:
             print(f"audio status: {status}")
         self._chunks.append(indata.copy())
         self._first_audio.set()
+
+
+def select_input_device(preferences: str | None | list[str | None]) -> int | None:
+    """Chooses the one device recordings will use: the first candidate that opens.
+
+    Called in advance (startup, mic change, rescan) so a hotkey press never has to probe
+    several devices. Raises if no candidate opens.
+    """
+    refresh_devices()
+    failures = []
+    for device in find_input_devices(preferences):
+        recorder = Recorder(device)
+        try:
+            recorder.start()
+        except Exception as e:
+            failures.append(f"  {device_label(device)}: {e}")
+            continue
+        recorder.stop()
+        return device
+    raise RuntimeError("could not open any input device:\n" + "\n".join(failures))
 
 
 def open_best_device(name_substring: str | None) -> "Recorder":

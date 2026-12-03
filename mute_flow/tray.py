@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw
 
 _COLORS = {
     "loading": (70, 130, 220),
+    "selecting": (70, 130, 220),
     "idle": (120, 120, 120),
     "starting": (220, 120, 40),
     "recording": (220, 40, 40),
@@ -51,7 +52,10 @@ class TrayIcon:
             print(f"[warn] unknown tray state {state!r}")
             return
         self._icon.icon = self._images[state]
-        self._icon.title = f"MuteFlow - {state}{f': {detail}' if detail else ''}"
+        # Windows caps the tray tooltip at 128 characters; a long PortAudio error would
+        # otherwise raise inside whichever worker thread set the state.
+        title = f"MuteFlow - {state}{f': {detail}' if detail else ''}"
+        self._icon.title = title if len(title) <= 120 else title[:117] + "..."
 
     def run_in_background(self) -> None:
         threading.Thread(target=self._icon.run, daemon=True).start()

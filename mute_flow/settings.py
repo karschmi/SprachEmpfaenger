@@ -13,6 +13,7 @@ PATH = DATA_DIR / "settings.json"
 _DEFAULTS: dict = {
     "mic": None,             # device name substring, or None to follow config.MIC_DEVICE_NAMES
     "terms": None,           # None = use vocabulary.DEFAULT_TERMS
+    "whisper_model": None,   # None = use config.WHISPER_MODEL_SIZE; per-machine override
     "mistral_api_key": None, # Mistral API key; MISTRAL_API_KEY env var also works
 }
 

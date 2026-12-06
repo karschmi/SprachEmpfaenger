@@ -28,7 +28,7 @@ _register_cuda_dlls()
 import numpy as np  # noqa: E402
 from faster_whisper import WhisperModel  # noqa: E402
 
-from mute_flow import config, vocabulary  # noqa: E402
+from mute_flow import config, settings, vocabulary  # noqa: E402
 from mute_flow.audio import TARGET_RATE, resample  # noqa: E402
 
 MIN_DURATION = 0.25  # shorter than this is a mis-press, not speech
@@ -37,8 +37,17 @@ SILENCE_PEAK = 0.005  # below this the mic captured nothing usable
 _model: WhisperModel | None = None
 
 
+def model_size() -> str:
+    """The model to load: settings.json wins over config.py.
+
+    Kept out of config.py so a machine-specific choice - a weaker CPU needs a smaller
+    model than a GPU box - stays in the untracked settings file instead of being committed.
+    """
+    return settings.get("whisper_model") or config.WHISPER_MODEL_SIZE
+
+
 def load_model(
-    model_size: str = config.WHISPER_MODEL_SIZE,
+    model_size_override: str | None = None,
     device: str = "cuda",
     compute_type: str = "float16",
 ) -> WhisperModel:
@@ -47,10 +56,11 @@ def load_model(
     Falls back to CPU/int8 if CUDA is unavailable, so the app still works without a GPU.
     """
     global _model
+    size = model_size_override or model_size()
     if _model is None:
-        print(f"Loading faster-whisper model '{model_size}' ({device}/{compute_type})...")
+        print(f"Loading faster-whisper model '{size}' ({device}/{compute_type})...")
         try:
-            _model = WhisperModel(model_size, device=device, compute_type=compute_type)
+            _model = WhisperModel(size, device=device, compute_type=compute_type)
             # Run a tiny inference now: a missing CUDA library often only fails here.
             list(_model.transcribe(np.zeros(TARGET_RATE // 4, dtype=np.float32))[0])
         except Exception as e:
@@ -58,7 +68,7 @@ def load_model(
                 raise
             print(f"[warn] CUDA unavailable ({e}); falling back to CPU.")
             device, compute_type = "cpu", "int8"
-            _model = WhisperModel(model_size, device=device, compute_type=compute_type)
+            _model = WhisperModel(size, device=device, compute_type=compute_type)
         print("Model loaded.")
     return _model
 

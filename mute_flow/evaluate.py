@@ -21,7 +21,7 @@ import numpy as np
 
 from mute_flow import config, vocabulary
 from mute_flow.audio import TARGET_RATE, device_label, open_best_device
-from mute_flow.transcribe import load_model, transcribe
+from mute_flow.transcribe import load_model, model_size, transcribe
 
 SAMPLE_DIR = Path(__file__).resolve().parent.parent / "samples"
 
@@ -100,7 +100,7 @@ def evaluate() -> None:
         print('  python -m mute_flow.evaluate record "we filtered the sEMG signal"')
         return
 
-    load_model(config.WHISPER_MODEL_SIZE)
+    load_model()
     stats = {True: {"hits": 0, "terms": 0, "errors": 0, "words": 0, "exact": 0},
              False: {"hits": 0, "terms": 0, "errors": 0, "words": 0, "exact": 0}}
     per_term: dict[str, dict[bool, list[int]]] = {}
@@ -133,7 +133,7 @@ def evaluate() -> None:
                 if not hit and use_hotwords:
                     misses.append((wav_path.name, term, reference, hypothesis))
 
-    print(f"\n{len(clips)} clip(s), model '{config.WHISPER_MODEL_SIZE}'\n")
+    print(f"\n{len(clips)} clip(s), model '{model_size()}'\n")
     def wer(flag: bool) -> float:
         bucket = stats[flag]
         return bucket["errors"] / bucket["words"] if bucket["words"] else 0.0

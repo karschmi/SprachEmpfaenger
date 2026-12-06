@@ -2,6 +2,11 @@
 
 TOGGLE_HOTKEY = "ctrl+<"
 VISION_HOTKEY = "ctrl+alt+<"  # screenshot a region + ask Mistral about it with your voice
+# Committed default. The right model depends on the machine - a box with no NVIDIA GPU
+# falls back to cpu/int8, where Whisper's fixed 30s encoder window is paid in full on
+# every keypress and a large model becomes unusable - so set "whisper_model" in
+# settings.json to override this locally without committing it. faster_whisper's
+# available_models() lists the valid names.
 WHISPER_MODEL_SIZE = "small"
 WHISPER_LANGUAGE = "en"  # None = let Whisper detect the language per utterance
 

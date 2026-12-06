@@ -407,7 +407,7 @@ def _ensure_single_instance() -> None:
 def main() -> None:
     _ensure_single_instance()
     tray.run_in_background()
-    load_model(config.WHISPER_MODEL_SIZE)
+    load_model()  # resolves settings.json over config.py; see transcribe.model_size
 
     _select_mic()
     keyboard.add_hotkey(config.TOGGLE_HOTKEY, on_toggle)

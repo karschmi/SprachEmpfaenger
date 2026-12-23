@@ -1,4 +1,4 @@
-"""Vision Q&A: screenshot a screen region, add a spoken question, ask Mistral.
+﻿"""Vision Q&A: screenshot a screen region, add a spoken question, ask Mistral.
 
 Flow: drag-select a region on a fullscreen overlay -> capture it -> record the
 question with the existing Recorder -> send image + transcript to Mistral's
@@ -17,7 +17,7 @@ import os
 import tkinter as tk
 import urllib.request
 
-from mute_flow import settings
+from se import settings, theme
 
 MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions"
 MISTRAL_MODEL = "pixtral-12b-2409"  # Mistral's vision-capable chat model
@@ -94,8 +94,11 @@ class _RegionOverlay(tk.Toplevel):
         self._start = (event.x, event.y)
         if self._rect is not None:
             self._canvas.delete(self._rect)
+        # A marching-ants marquee, the way the Finder drew a selection: white dashes
+        # read on the dimmed screen where black ones would vanish into it.
         self._rect = self._canvas.create_rectangle(
-            event.x, event.y, event.x, event.y, outline="#ff4040", width=2)
+            event.x, event.y, event.x, event.y,
+            outline=theme.WHITE, width=1, dash=(4, 4))
 
     def _on_drag(self, event):
         if self._start is None or self._rect is None:

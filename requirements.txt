@@ -1,6 +1,5 @@
 faster-whisper
-nvidia-cublas-cu12  # CUDA runtime for GPU transcription (Windows)
-nvidia-cudnn-cu12==9.*
+huggingface-hub  # model download, cache scanning and deletion (the Modell tab)
 av            # resampling; already a faster-whisper dependency, pinned here as we use it directly
 onnxruntime   # Silero VAD used by faster-whisper's vad_filter
 sounddevice
@@ -9,3 +8,9 @@ keyboard
 pyperclip
 pystray
 Pillow
+
+# GPU transcription (optional, Windows + NVIDIA only). Not installed for the shipped
+# build: they add ~700 MB and config.PREFER_GPU is False. To build a GPU variant,
+# install these, set PREFER_GPU = True and re-enable the DLL copy in SE.spec.
+#   nvidia-cublas-cu12
+#   nvidia-cudnn-cu12==9.*

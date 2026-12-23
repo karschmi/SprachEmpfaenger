@@ -9,8 +9,8 @@ import threading
 
 import keyboard
 
-from mute_flow import config, settings
-from mute_flow.audio import (
+from se import config, models, settings
+from se.audio import (
     Recorder,
     device_label,
     device_name,
@@ -19,11 +19,13 @@ from mute_flow.audio import (
     refresh_devices,
     select_input_device,
 )
-from mute_flow.gui import SettingsWindow
-from mute_flow.inject import inject
-from mute_flow.transcribe import load_model, transcribe
-from mute_flow.tray import TrayIcon
-from mute_flow import vision
+from se.gui import SettingsWindow
+from se.inject import inject
+from se.transcribe import is_ready, model_size, transcribe
+from se.tray import TrayIcon
+
+if config.VISION_ENABLED:
+    from se import vision
 
 recorder = Recorder()
 
@@ -199,14 +201,40 @@ def _start_recording() -> None:
         _set_state("recording", _selected_label)
 
 
+def _on_download_progress(done: int, total: int) -> None:
+    """Called from the Hugging Face download threads: tray tooltip + progress card.
+
+    The tray state is set on every callback rather than once at the start, because the
+    percentage lives in the tooltip and that is the only feedback a user who never opens
+    the settings window gets.
+    """
+    percent = done * 100 // total if total else 0
+    with _lock:
+        # Once the bytes are in, the remaining seconds are spent loading the model into
+        # memory - saying "downloading 100 %" for those would be a small lie.
+        if percent >= 100:
+            _set_state("loading")
+        else:
+            _set_state("downloading", f"{percent} %")
+    window.download_progress(done, total)
+
+
 def _finish_recording() -> None:
     try:
         audio = recorder.stop()
-        print("[transcribing...]")
-        text = transcribe(audio)
+        # First press after an install has no weights yet. Announce the download before
+        # transcribe() blocks on it for minutes, or the app looks broken. Only when the
+        # weights are genuinely missing: a model that is merely not loaded yet takes
+        # seconds, and a progress card for that would just flash.
+        size = model_size()
+        if not is_ready() and not models.is_installed(size):
+            window.download_started(size)
+        text = transcribe(audio, on_progress=_on_download_progress)
+        window.download_finished()
         print(f"[transcript] {text!r}")
         inject(text)
     except Exception as e:
+        window.download_finished(f"Fehlgeschlagen: {e}", error=True)
         print(f"[error] transcription failed: {e}")
         with _lock:
             _set_state("error", str(e))
@@ -277,7 +305,7 @@ def _start_vision_recording() -> None:
         _vision_recorder.start()
     except Exception as e:
         print(f"[error] could not open mic for vision Q&A: {e}")
-        window.show_message("MuteFlow vision", f"Could not open mic: {e}")
+        window.show_message("SprachEmpfänger vision", f"Could not open mic: {e}")
         with _lock:
             global _vision_active
             _vision_active = False
@@ -302,7 +330,7 @@ def _finish_vision() -> None:
             with _lock:
                 _set_state("idle")
         else:
-            window.show_answer("MuteFlow vision", f"Error: {e}", error=True,
+            window.show_answer("SprachEmpfänger vision", f"Error: {e}", error=True,
                                on_closed=_vision_conversation_closed,
                                on_submit=_vision_submit)
             with _lock:
@@ -354,7 +382,7 @@ def _vision_answer_question(question: str, history) -> None:
             with _lock:
                 _set_state("idle")
         else:
-            window.show_answer("MuteFlow vision", f"Error: {e}", error=True,
+            window.show_answer("SprachEmpfänger vision", f"Error: {e}", error=True,
                                on_closed=_vision_conversation_closed,
                                on_submit=_vision_submit)
             with _lock:
@@ -377,7 +405,7 @@ window = SettingsWindow(
     on_mic_change=_on_mic_change,
     resolve=_resolve,
     is_busy=_is_busy,
-    vision_handler=_vision_select_region,
+    vision_handler=_vision_select_region if config.VISION_ENABLED else None,
 )
 tray = TrayIcon(on_quit=lambda: os._exit(0), on_open=window.request_show)
 
@@ -386,9 +414,9 @@ _mutex_handle = None  # keeps the single-instance mutex alive for the process li
 
 
 def _ensure_single_instance() -> None:
-    """Exits silently if another MuteFlow is already running.
+    """Exits silently if another SprachEmpfänger is already running.
 
-    A named mutex, so double-clicking the .exe or MuteFlow.bat starts one instance only.
+    A named mutex, so double-clicking the .exe or SE.bat starts one instance only.
     Windows-only; elsewhere this is a no-op.
     """
     global _mutex_handle
@@ -397,9 +425,9 @@ def _ensure_single_instance() -> None:
     import ctypes
 
     kernel32 = ctypes.windll.kernel32
-    handle = kernel32.CreateMutexW(None, False, "Global\\MuteFlowSingleInstance")
+    handle = kernel32.CreateMutexW(None, False, "Global\\SESingleInstance")
     if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        print("MuteFlow is already running; exiting.", flush=True)
+        print("SE is already running; exiting.", flush=True)
         os._exit(0)
     _mutex_handle = handle
 
@@ -407,13 +435,19 @@ def _ensure_single_instance() -> None:
 def main() -> None:
     _ensure_single_instance()
     tray.run_in_background()
-    load_model()  # resolves settings.json over config.py; see transcribe.model_size
 
+    # The model is deliberately *not* loaded here. It is fetched and loaded on the first
+    # hotkey press instead (see transcribe.ensure_model), so a fresh install starts in
+    # seconds and the several-hundred-MB download happens where the UI can report it
+    # rather than during a silent startup.
     _select_mic()
     keyboard.add_hotkey(config.TOGGLE_HOTKEY, on_toggle)
-    keyboard.add_hotkey(config.VISION_HOTKEY, on_vision_toggle)
     print(f"Ready. Press {config.TOGGLE_HOTKEY} to start/stop recording.")
-    print(f"Press {config.VISION_HOTKEY} to screenshot a region and ask Mistral about it.")
+    print(f"Model '{model_size()}' will load on the first press "
+          f"({'on disk' if models.is_installed(model_size()) else 'needs downloading'}).")
+    if config.VISION_ENABLED:
+        keyboard.add_hotkey(config.VISION_HOTKEY, on_vision_toggle)
+        print(f"Press {config.VISION_HOTKEY} to screenshot a region and ask Mistral about it.")
     print("Left-click the tray icon for settings. Ctrl+C to quit.")
 
     try:

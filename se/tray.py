@@ -1,43 +1,77 @@
-"""System tray icon: state colour, plus a left-click that opens the settings window."""
+﻿"""System tray icon: state colour, plus a left-click that opens the settings window."""
 
 import threading
 
 import pystray
 from PIL import Image, ImageDraw
 
+# The icon is a little 1984 Macintosh, and the only colour in the whole app sits in its
+# screen - the tray is the one place where a state has to be readable at 16px, across a
+# taskbar, without a tooltip, and black-on-white cannot carry that. The hues stay muted
+# so the icon still reads as a drawing rather than a status LED.
 _COLORS = {
-    "loading": (70, 130, 220),
-    "selecting": (70, 130, 220),
-    "idle": (120, 120, 120),
-    "starting": (220, 120, 40),
-    "recording": (220, 40, 40),
-    "transcribing": (230, 170, 30),
-    "error": (150, 30, 150),
+    "loading": "#8a8a8a",
+    "downloading": "#b08437",
+    "selecting": "#8a8a8a",
+    "idle": "#3f7a4a",
+    "starting": "#b7961f",
+    "recording": "#b03026",
+    "transcribing": "#b7961f",
+    "error": "#5d2e2a",
+}
+
+# What the tooltip says, in German. The keys match the state machine in main.py.
+_LABELS = {
+    "loading": "startet",
+    "downloading": "lädt Modell",
+    "selecting": "sucht Mikrofon",
+    "idle": "bereit",
+    "starting": "startet Aufnahme",
+    "recording": "nimmt auf",
+    "transcribing": "schreibt mit",
+    "error": "Fehler",
 }
 
 
-def _make_dot_image(color: tuple[int, int, int]) -> Image.Image:
-    size = 64
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+def _make_mac_image(color: str) -> Image.Image:
+    """The compact Macintosh, with its screen lit in the state's colour.
+
+    Drawn at 4x and downsampled: PIL has no antialiasing, and the chassis outline drawn
+    straight at 64px comes out visibly ragged next to the clock.
+    """
+    scale, size = 4, 64
+    big = size * scale
+    image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    margin = 8
-    draw.ellipse((margin, margin, size - margin, size - margin), fill=color)
-    return image
+
+    def box(x0, y0, x1, y1, fill):
+        draw.rectangle((x0 * scale, y0 * scale, x1 * scale, y1 * scale),
+                       fill=fill, outline=(0, 0, 0, 255), width=scale)
+
+    box(9, 3, 55, 60, (255, 255, 255, 255))   # chassis
+    box(15, 9, 49, 34, color)                 # screen
+    box(19, 44, 45, 49, (255, 255, 255, 255)) # floppy slot
+    # The grille under the screen: two rules, which is all there is room for at 16px.
+    for y in (38, 40):
+        draw.line((18 * scale, y * scale, 46 * scale, y * scale),
+                  fill=(0, 0, 0, 255), width=scale // 2 or 1)
+
+    return image.resize((size, size), Image.LANCZOS)
 
 
 class TrayIcon:
     def __init__(self, on_quit, on_open):
         self._on_quit = on_quit
-        self._images = {state: _make_dot_image(color) for state, color in _COLORS.items()}
+        self._images = {state: _make_mac_image(color) for state, color in _COLORS.items()}
         self._icon = pystray.Icon(
-            "mute_flow",
+            "se",
             icon=self._images["loading"],
-            title="MuteFlow - loading",
+            title="SprachEmpfänger – startet",
             # default=True makes this the left-click action; pystray's Windows backend
             # invokes the default item on left click and shows the menu on right click.
             menu=pystray.Menu(
-                pystray.MenuItem("Settings...", lambda icon, item: on_open(), default=True),
-                pystray.MenuItem("Quit", self._quit),
+                pystray.MenuItem("Einstellungen…", lambda icon, item: on_open(), default=True),
+                pystray.MenuItem("Beenden", self._quit),
             ),
         )
 
@@ -54,7 +88,8 @@ class TrayIcon:
         self._icon.icon = self._images[state]
         # Windows caps the tray tooltip at 128 characters; a long PortAudio error would
         # otherwise raise inside whichever worker thread set the state.
-        title = f"MuteFlow - {state}{f': {detail}' if detail else ''}"
+        label = _LABELS.get(state, state)
+        title = f"SprachEmpfänger – {label}{f': {detail}' if detail else ''}"
         self._icon.title = title if len(title) <= 120 else title[:117] + "..."
 
     def run_in_background(self) -> None:

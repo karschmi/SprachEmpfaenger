@@ -1,7 +1,7 @@
 """Record annotated clips, then measure what the hotword vocabulary is actually worth.
 
-    python -m mute_flow.evaluate record "we filtered the sEMG signal"
-    python -m mute_flow.evaluate
+    python -m se.evaluate record "we filtered the sEMG signal"
+    python -m se.evaluate
 
 The first form records you saying the sentence and stores the clip next to its reference
 text. The second transcribes every stored clip twice - with and without the hotwords -
@@ -19,9 +19,9 @@ from pathlib import Path
 
 import numpy as np
 
-from mute_flow import config, vocabulary
-from mute_flow.audio import TARGET_RATE, device_label, open_best_device
-from mute_flow.transcribe import load_model, model_size, transcribe
+from se import config, vocabulary
+from se.audio import TARGET_RATE, device_label, open_best_device
+from se.transcribe import load_model, model_size, transcribe
 
 SAMPLE_DIR = Path(__file__).resolve().parent.parent / "samples"
 
@@ -97,7 +97,7 @@ def evaluate() -> None:
     clips = sorted(SAMPLE_DIR.glob("*.wav")) if SAMPLE_DIR.exists() else []
     if not clips:
         print(f"No clips in {SAMPLE_DIR}. Record some first:")
-        print('  python -m mute_flow.evaluate record "we filtered the sEMG signal"')
+        print('  python -m se.evaluate record "we filtered the sEMG signal"')
         return
 
     load_model()

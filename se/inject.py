@@ -28,5 +28,5 @@ def inject(text: str, restore_delay: float = 0.3) -> None:
 if __name__ == "__main__":
     print("Click into a text field. Injecting in 3 seconds...")
     time.sleep(3)
-    inject("Hello from MuteFlow!")
+    inject("Hello from SprachEmpfänger!")
     print("Done.")

@@ -2,24 +2,20 @@
 
 TERMS are passed to Whisper as `hotwords`, which raises the prior on those spellings
 during decoding. It is soft and probabilistic - it helps, it does not guarantee - so use
-`python -m mute_flow.evaluate` to check whether a term actually benefits.
+`python -m se.evaluate` to check whether a term actually benefits.
 
 DEFAULT_TERMS below is the starting point; anything edited in the settings window is
 stored in settings.json and wins over it.
 """
 
-from mute_flow import settings
+from se import settings
 
 # Jargon, names and acronyms you want spelled a particular way.
-DEFAULT_TERMS: list[str] = [
-    "sEMG",
-    "EMG",
-    "electromyography",
-    "myoelectric",
-    "electrode",
-    "MuteFlow",
-    "Whisper",
-]
+#
+# Empty by default: hotwords only help for terms the speaker actually uses, and one
+# person's jargon is noise in another's dictation. The settings window's "Wörter" tab is
+# where anything goes in.
+DEFAULT_TERMS: list[str] = []
 
 TERMS: list[str] = []
 

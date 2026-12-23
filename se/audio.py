@@ -142,14 +142,22 @@ def find_input_devices(preferences: str | None | list[str | None]) -> list[int |
         preferences = [preferences]
 
     candidates: list[int | None] = []
+    unmatched: list[str] = []
     for preference in preferences:
         if preference is None:
             candidates.append(None)
             continue
         matches = _matching_devices(preference)
         if not matches:
-            print(f"[warn] no input device matching '{preference}'")
+            unmatched.append(preference)
         candidates.extend(matches)
+
+    # Only complain when nothing at all matched. The default preference list carries
+    # several spellings of the same built-in array ("Microphone Array", "Mikrofonarray")
+    # so that one of them hits on any Windows language - warning about the ones that
+    # miss would put a scary line in the log on every single start.
+    if unmatched and not any(c is not None for c in candidates):
+        print(f"[warn] no input device matching {', '.join(repr(u) for u in unmatched)}")
 
     if None not in candidates:
         candidates.append(None)
@@ -304,7 +312,7 @@ if __name__ == "__main__":
     import wave
     import time
 
-    from mute_flow import config
+    from se import config
 
     recorder = open_best_device(config.MIC_DEVICE_NAMES)
     print(f"Recording 5 seconds from {device_label(recorder.device)} "

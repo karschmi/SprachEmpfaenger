@@ -1,4 +1,4 @@
-"""Local speech-to-text via faster-whisper."""
+﻿"""Local speech-to-text via faster-whisper."""
 
 import glob
 import os
@@ -14,7 +14,7 @@ def _register_cuda_dlls() -> None:
     if not hasattr(os, "add_dll_directory"):
         return
     if getattr(sys, "frozen", False):
-        # PyInstaller bundle: MuteFlow.spec copies the CUDA DLLs into the bundle root.
+        # PyInstaller bundle: SE.spec copies the CUDA DLLs into the bundle root.
         os.add_dll_directory(sys._MEIPASS)
         return
     for site_dir in site.getsitepackages():
@@ -25,16 +25,23 @@ def _register_cuda_dlls() -> None:
 
 _register_cuda_dlls()
 
+import threading  # noqa: E402
+
 import numpy as np  # noqa: E402
 from faster_whisper import WhisperModel  # noqa: E402
 
-from mute_flow import config, settings, vocabulary  # noqa: E402
-from mute_flow.audio import TARGET_RATE, resample  # noqa: E402
+from se import config, models, settings, vocabulary  # noqa: E402
+from se.audio import TARGET_RATE, resample  # noqa: E402
+from se.paths import MODELS_DIR  # noqa: E402
 
 MIN_DURATION = 0.25  # shorter than this is a mis-press, not speech
 SILENCE_PEAK = 0.005  # below this the mic captured nothing usable
 
 _model: WhisperModel | None = None
+_loaded_size: str | None = None  # which model _model actually is, to spot a changed choice
+# Loading takes seconds and downloading takes minutes; two hotkey presses in a row must
+# not start two of them.
+_load_lock = threading.Lock()
 
 
 def model_size() -> str:
@@ -46,44 +53,95 @@ def model_size() -> str:
     return settings.get("whisper_model") or config.WHISPER_MODEL_SIZE
 
 
-def load_model(
-    model_size_override: str | None = None,
-    device: str = "cuda",
-    compute_type: str = "float16",
-) -> WhisperModel:
-    """Loads the model once and caches it; call this at startup, not per-utterance.
+def language() -> str:
+    """The dictation language: settings.json wins, config.py is the fallback.
 
-    Falls back to CPU/int8 if CUDA is unavailable, so the app still works without a GPU.
+    Always a real language, Deutsch as the last resort. Whisper can detect one per
+    utterance, but that is a whole extra pass over the audio before the transcription
+    even starts, and dictation is the one case where the language is known in advance.
     """
-    global _model
-    size = model_size_override or model_size()
-    if _model is None:
+    chosen = settings.get("language") or config.WHISPER_LANGUAGE
+    return chosen if chosen in ("de", "en") else "de"
+
+
+def set_model(name: str) -> None:
+    """Persists a new model choice and drops the loaded one.
+
+    The next transcription loads the new model - downloading it first if need be - so
+    changing the model in the settings window needs no restart.
+    """
+    global _model, _loaded_size
+    settings.set_many(whisper_model=name)
+    with _load_lock:
+        _model, _loaded_size = None, None
+    print(f"[model] switched to '{name}'")
+
+
+def is_ready() -> bool:
+    """True if the chosen model is loaded, so no download or load is pending."""
+    return _model is not None and _loaded_size == model_size()
+
+
+def ensure_model(on_progress=None) -> WhisperModel:
+    """Returns the chosen model, downloading and loading it on first use.
+
+    Weights are not bundled, so the first call after install fetches a few hundred MB.
+    on_progress(downloaded, total) is forwarded from the download threads for the UI;
+    it is not called at all when the model is already on disk.
+    """
+    global _model, _loaded_size
+    size = model_size()
+    with _load_lock:
+        if _model is not None and _loaded_size == size:
+            return _model
+
+        if not models.is_installed(size):
+            print(f"Downloading model '{size}'...")
+            models.download(size, on_progress)
+            print("Download finished.")
+
+        device, compute_type = ("cuda", "float16") if config.PREFER_GPU else ("cpu", "int8")
         print(f"Loading faster-whisper model '{size}' ({device}/{compute_type})...")
         try:
-            _model = WhisperModel(size, device=device, compute_type=compute_type)
-            # Run a tiny inference now: a missing CUDA library often only fails here.
-            list(_model.transcribe(np.zeros(TARGET_RATE // 4, dtype=np.float32))[0])
+            model = _build(size, device, compute_type)
         except Exception as e:
             if device == "cpu":
                 raise
+            # A missing or mismatched CUDA library often only surfaces on the first real
+            # inference, which _build provokes deliberately.
             print(f"[warn] CUDA unavailable ({e}); falling back to CPU.")
-            device, compute_type = "cpu", "int8"
-            _model = WhisperModel(size, device=device, compute_type=compute_type)
+            model = _build(size, "cpu", "int8")
+        _model, _loaded_size = model, size
         print("Model loaded.")
-    return _model
+        return _model
+
+
+def _build(size: str, device: str, compute_type: str) -> WhisperModel:
+    """Constructs the model and provokes one tiny inference to prove it really works."""
+    model = WhisperModel(size, device=device, compute_type=compute_type,
+                         download_root=str(MODELS_DIR))
+    list(model.transcribe(np.zeros(TARGET_RATE // 4, dtype=np.float32))[0])
+    return model
+
+
+def load_model(*_args, **_kwargs) -> WhisperModel:
+    """Backwards-compatible alias, used by evaluate.py and the __main__ blocks."""
+    return ensure_model()
 
 
 def transcribe(
     audio: np.ndarray,
     sample_rate: int = TARGET_RATE,
     use_hotwords: bool = True,
+    on_progress=None,
 ) -> str:
     """Transcribes a mono float32 buffer at the given sample rate.
 
     use_hotwords=False disables the vocabulary biasing, so the evaluation harness can
-    measure what it is actually worth.
+    measure what it is actually worth. on_progress is forwarded to ensure_model, for the
+    first call after install where the weights still have to come down.
     """
-    model = load_model()
+    model = ensure_model(on_progress)
     audio = resample(audio, sample_rate)
 
     duration = audio.size / TARGET_RATE
@@ -107,7 +165,7 @@ def transcribe(
     # filler ("Thank you.", subtitle credits) for the dead air at either end.
     segments, _info = model.transcribe(
         audio,
-        language=config.WHISPER_LANGUAGE,
+        language=language(),
         vad_filter=True,
         hotwords=vocabulary.hotwords() if use_hotwords else None,
     )

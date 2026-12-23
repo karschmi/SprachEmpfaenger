@@ -1,13 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller recipe for the standalone build: pyinstaller MuteFlow.spec
+"""PyInstaller recipe for the standalone build: pyinstaller SE.spec
 
 Onedir rather than onefile on purpose. The bundle is a few hundred MB of CTranslate2 and
 onnxruntime binaries, and a onefile build re-extracts all of it into a temp directory on
 every launch - seconds of delay before the tray icon even appears, every single time.
-Onedir starts in about as long as `python -m mute_flow.main` does.
+Onedir starts in about as long as `python -m se.main` does.
 """
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 datas = []
 binaries = []
@@ -16,8 +16,9 @@ binaries = []
 hiddenimports = ["pystray._win32", "PIL._tkinter_finder"]
 
 # Packages that ship native libraries or data files alongside their Python code:
-# CTranslate2's inference DLLs, onnxruntime's capi, PyAV's FFmpeg libs, PortAudio, and
-# faster-whisper's bundled Silero VAD models. collect_all grabs all three kinds at once.
+# CTranslate2's inference DLLs, onnxruntime's capi, PyAV's FFmpeg libs, PortAudio,
+# faster-whisper's bundled Silero VAD models, and huggingface_hub, which the settings
+# window uses directly to download, measure and delete models.
 for package in (
     "faster_whisper",
     "ctranslate2",
@@ -25,25 +26,31 @@ for package in (
     "av",
     "tokenizers",
     "sounddevice",
+    "huggingface_hub",
+    "hf_xet",
 ):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     datas += package_datas
     binaries += package_binaries
     hiddenimports += package_hiddenimports
 
-# The CUDA runtime that faster-whisper needs for GPU transcription comes from the pip
-# packages nvidia-cublas-cu12 and nvidia-cudnn-cu12. They are plain DLL folders, not
-# packages PyInstaller traces, so copy their DLLs into the bundle root where the frozen
-# app can load them. Without this the .exe silently falls back to CPU.
-import glob
-import os
-import site
+# hf_xet is the fast download backend. huggingface_hub detects it with
+# importlib.metadata.version("hf_xet"), which reads the .dist-info directory rather than
+# importing the module - and PyInstaller does not bundle dist-info unless asked. Without
+# this the bundle ships hf_xet's 9 MB .pyd and then logs "hf_xet is not installed" and
+# falls back to plain HTTP, so the user waits longer for a file we already paid to carry.
+datas += copy_metadata("hf_xet")
 
-for site_dir in site.getsitepackages():
-    if site_dir.endswith("site-packages"):
-        for bin_dir in glob.glob(os.path.join(site_dir, "nvidia", "*", "bin")):
-            for dll in glob.glob(os.path.join(bin_dir, "*.dll")):
-                binaries.append((dll, "."))
+# This is the CPU-only build (see config.PREFER_GPU). The CUDA runtime from the pip
+# packages nvidia-cublas-cu12 / nvidia-cudnn-cu12 is deliberately *not* bundled: it adds
+# roughly 700 MB to the installer for an acceleration that only an NVIDIA machine can
+# use. For a GPU build, install those two packages and copy their DLLs into the bundle
+# root here - PyInstaller does not trace them, as they are plain DLL folders:
+#
+#     import glob, os, site
+#     for site_dir in site.getsitepackages():
+#         for bin_dir in glob.glob(os.path.join(site_dir, "nvidia", "*", "bin")):
+#             binaries += [(dll, ".") for dll in glob.glob(os.path.join(bin_dir, "*.dll"))]
 
 a = Analysis(
     ["app.py"],
@@ -54,7 +61,12 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "IPython", "matplotlib"],
+    # nvidia: see above. torch/transformers: huggingface_hub mentions them in optional
+    # code paths we never take, and collect_all would otherwise drag in gigabytes.
+    excludes=[
+        "pytest", "IPython", "matplotlib",
+        "nvidia", "torch", "transformers", "datasets", "tensorflow", "jax",
+    ],
     noarchive=False,
     optimize=0,
 )
@@ -66,14 +78,14 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="MuteFlow",
+    name="SE",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=False,  # tray app; prints go to mute_flow.log next to the .exe
+    console=False,  # tray app; prints go to se.log next to the .exe
     disable_windowed_traceback=False,
-    icon="assets/mute_flow.ico",
+    icon="assets/se.ico",
 )
 
 coll = COLLECT(
@@ -82,5 +94,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="MuteFlow",
+    name="SE",
 )

@@ -2,8 +2,8 @@
 import sys
 from PIL import Image, ImageDraw
 
-sys.path.insert(0, r"C:\Users\schmitt\Documents\mute_flow")
-from mute_flow import vision
+sys.path.insert(0, r"C:\Users\schmitt\Documents\se")
+from se import vision
 
 img = Image.new("RGB", (400, 200), "white")
 d = ImageDraw.Draw(img)

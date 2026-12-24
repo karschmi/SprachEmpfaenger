@@ -1,12 +1,6 @@
 ﻿"""App configuration - plain constants for now."""
 
 TOGGLE_HOTKEY = "ctrl+<"
-VISION_HOTKEY = "ctrl+alt+<"  # screenshot a region + ask Mistral about it with your voice
-
-# The Mistral vision Q&A feature. Off in the shipped build: it needs a personal API key,
-# bills to whoever owns it, and a second hotkey is one more thing to explain. The code
-# stays - flip this to True in a checkout to get it back.
-VISION_ENABLED = False
 
 # Try CUDA before falling back to the CPU. False in the shipped build, which bundles no
 # CUDA runtime: attempting cuda there costs a slow failed load and a scary log line on
@@ -14,12 +8,18 @@ VISION_ENABLED = False
 # the nvidia-* lines in requirements.txt).
 PREFER_GPU = False
 
-# Committed default, used until the user picks a model in the settings window. "small" is
-# the sweet spot on a CPU-only machine: noticeably better than "base", still a couple of
-# seconds per utterance. se/models.py holds the catalogue the GUI offers.
-WHISPER_MODEL_SIZE = "small"
+# Committed default, used until the user picks a model in the settings window. "medium"
+# is markedly more accurate than "small"; the price is a 1.5 GB download and a slower
+# pass over each utterance. se/models.py holds the catalogue the GUI offers.
+WHISPER_MODEL_SIZE = "medium"
 
-# Fallback dictation language, used when settings.json has none: "de" or "en". The
+LANGUAGES = [
+    ("Deutsch", "de"),
+    ("Englisch", "en"),
+    ("Isländisch", "is"),
+]
+
+# Fallback dictation language, used when settings.json has none, and one of LANGUAGES. The
 # settings window writes "language" into settings.json and that wins. There is no
 # auto-detect - it costs an extra pass over the audio on every utterance.
 WHISPER_LANGUAGE = "de"

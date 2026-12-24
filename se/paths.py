@@ -34,6 +34,9 @@ else:
 # which is what the settings window counts and what the uninstaller offers to delete.
 MODELS_DIR = DATA_DIR / "models"
 
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+ICON_PATH = RESOURCE_DIR / "assets" / "se.ico"
+
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 

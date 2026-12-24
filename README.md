@@ -48,7 +48,7 @@ space used and a delete button. Switching models takes effect on the next press 
 restart. English-only models are hidden unless the dictation language is English, since
 they transliterate German into nonsense rather than failing honestly.
 
-`small` is the default: the best accuracy that stays usable on a CPU.
+`medium` is the default: the best accuracy that stays usable on a CPU.
 
 ## Language
 
@@ -99,14 +99,6 @@ also means testing a build does not disturb your own configuration. An older bui
   the log as it happens.
 
 The first has no console, so its output goes to `se.log` in the repo root.
-
-## Vision Q&A
-
-`ctrl+alt+<` screenshots a screen region and asks Mistral about it by voice, with typed
-or spoken follow-ups. It is **off** in the shipped build (`config.VISION_ENABLED`): it
-needs a personal API key and bills to whoever owns it. Set the flag to `True` and put
-`mistral_api_key` in `settings.json` (or `MISTRAL_API_KEY` in the environment) to use it
-in a checkout.
 
 ## Building the .exe by hand
 

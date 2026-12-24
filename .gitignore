@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 *.wav
 settings.json
+CLAUDE.md
+.claude/
 
 # Whisper weights, downloaded on first use (hundreds of MB)
 models/

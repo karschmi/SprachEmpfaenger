@@ -10,14 +10,14 @@ from PIL import Image, ImageDraw
 # taskbar, without a tooltip, and black-on-white cannot carry that. The hues stay muted
 # so the icon still reads as a drawing rather than a status LED.
 _COLORS = {
-    "loading": "#8a8a8a",
-    "downloading": "#b08437",
-    "selecting": "#8a8a8a",
+    "loading": "#c0702a",
+    "downloading": "#c0702a",
+    "selecting": "#c0702a",
     "idle": "#3f7a4a",
-    "starting": "#b7961f",
+    "starting": "#c0702a",
     "recording": "#b03026",
-    "transcribing": "#b7961f",
-    "error": "#5d2e2a",
+    "transcribing": "#c0702a",
+    "error": "#1a1a1a",
 }
 
 # What the tooltip says, in German. The keys match the state machine in main.py.
@@ -48,12 +48,12 @@ def _make_mac_image(color: str) -> Image.Image:
         draw.rectangle((x0 * scale, y0 * scale, x1 * scale, y1 * scale),
                        fill=fill, outline=(0, 0, 0, 255), width=scale)
 
-    box(9, 3, 55, 60, (255, 255, 255, 255))   # chassis
-    box(15, 9, 49, 34, color)                 # screen
-    box(19, 44, 45, 49, (255, 255, 255, 255)) # floppy slot
+    box(7, 2, 57, 61, (255, 255, 255, 255))   # chassis
+    box(11, 6, 53, 40, color)                 # screen
+    box(19, 50, 45, 55, (255, 255, 255, 255)) # floppy slot
     # The grille under the screen: two rules, which is all there is room for at 16px.
-    for y in (38, 40):
-        draw.line((18 * scale, y * scale, 46 * scale, y * scale),
+    for y in (44, 46):
+        draw.line((14 * scale, y * scale, 50 * scale, y * scale),
                   fill=(0, 0, 0, 255), width=scale // 2 or 1)
 
     return image.resize((size, size), Image.LANCZOS)

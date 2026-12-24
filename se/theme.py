@@ -167,46 +167,6 @@ class TitleBar(tk.Canvas):
         self.create_line(0, height - 1, width, height - 1, fill=RULE)
 
 
-def push_button(parent, text: str, command, default: bool = False) -> tk.Label:
-    """A Finder push button, for the cards ttk's TButton cannot be used inside.
-
-    Click feedback is inversion, not a hover tint: on a 1-bit screen that was the only
-    feedback there was, and it is also the only one that stays in the style. default
-    draws the heavier outline the Return key's button wore.
-    """
-    button = tk.Label(parent, text=text, bg=PAPER, fg=INK,
-                      font=font("display", 10, "bold"),
-                      padx=scale(12), pady=scale(3), bd=0,
-                      highlightthickness=3 if default else 1,
-                      highlightbackground=RULE, highlightcolor=RULE)
-
-    def press(_event) -> None:
-        button.configure(bg=INK, fg=HILITE_TEXT)
-
-    def release(event) -> None:
-        button.configure(bg=PAPER, fg=INK)
-        # Releasing outside the button cancels it, the way a Mac button did.
-        if 0 <= event.x < button.winfo_width() and 0 <= event.y < button.winfo_height():
-            command()
-
-    button.bind("<ButtonPress-1>", press)
-    button.bind("<ButtonRelease-1>", release)
-    return button
-
-
-def scrollbar_options() -> dict:
-    """Keyword arguments for a plain tk.Scrollbar, to match the ttk one."""
-    return {
-        "bg": PAPER,
-        "activebackground": PAPER,
-        "troughcolor": PANEL,
-        "highlightthickness": 0,
-        "bd": 1,
-        "relief": "solid",
-        "width": scale(14),
-    }
-
-
 # --- ttk styling -----------------------------------------------------------------
 
 def apply(root: tk.Misc) -> ttk.Style:

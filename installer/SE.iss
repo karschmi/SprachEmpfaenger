@@ -9,7 +9,9 @@
 #define AppName "SprachEmpfänger"
 ; Folders and registry keys stay ASCII - the umlaut is for people, not for paths.
 #define AppDir "SprachEmpfaenger"
-#define AppVersion "1.1.0"
+#define VersionFile FileOpen(AddBackslash(SourcePath) + "..\VERSION")
+#define AppVersion Trim(FileRead(VersionFile))
+#expr FileClose(VersionFile)
 #define AppPublisher "SprachEmpfänger"
 #define AppExe "SE.exe"
 
@@ -46,7 +48,7 @@ Name: "startup"; Description: "SprachEmpfänger mit Windows starten"; GroupDescr
 
 [Files]
 ; The whole onedir bundle. settings.json is excluded on purpose: the developer's copy
-; holds a personal microphone name, vocabulary and API key, and shipping it would also
+; holds a personal microphone name and vocabulary, and shipping it would also
 ; overwrite the user's own settings on every upgrade.
 Source: "..\dist\SE\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "settings.json,se.log"
 

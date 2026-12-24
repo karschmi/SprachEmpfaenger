@@ -41,6 +41,11 @@ for package in (
 # falls back to plain HTTP, so the user waits longer for a file we already paid to carry.
 datas += copy_metadata("hf_xet")
 
+# The window icon Tk puts in the taskbar, which is a separate thing from the .exe icon
+# below: without it the settings window shows Tk's default feather.
+datas += [("assets/se.ico", "assets")]
+datas += [("VERSION", ".")]
+
 # This is the CPU-only build (see config.PREFER_GPU). The CUDA runtime from the pip
 # packages nvidia-cublas-cu12 / nvidia-cudnn-cu12 is deliberately *not* bundled: it adds
 # roughly 700 MB to the installer for an acceleration that only an NVIDIA machine can

@@ -7,9 +7,7 @@ hook each run their own, and every record/transcribe cycle gets a short-lived wo
 import os
 import threading
 
-import keyboard
-
-from se import config, models, settings
+from se import config, hotkeys, models, settings, version
 from se.audio import (
     Recorder,
     device_label,
@@ -24,18 +22,15 @@ from se.inject import inject
 from se.transcribe import is_ready, model_size, transcribe
 from se.tray import TrayIcon
 
-if config.VISION_ENABLED:
-    from se import vision
-
 recorder = Recorder()
 
 
 def _make_dpi_aware() -> None:
-    """Physical pixels everywhere, so the vision overlay maps 1:1 onto screenshots.
+    """Physical pixels everywhere, so Tk lays the window out in real pixels.
 
-    Without this, Windows DPI-virtualizes the process: Tk sees scaled-down
-    coordinates on HiDPI screens while ImageGrab captures physical pixels, and the
-    captured region lands in the wrong place. Must run before the Tk root is created.
+    Without this, Windows DPI-virtualizes the process and scales the result up, which
+    leaves the whole interface soft on a HiDPI screen. Must run before the Tk root is
+    created.
     """
     if os.name != "nt":
         return
@@ -61,20 +56,6 @@ _selected_device: int | None = None
 _selected_label = ""
 _selection_error = "no microphone selected yet"
 _reselect_after_recording = False
-
-# Vision Q&A (VISION_HOTKEY): region selected on the Tk thread, question recorded on
-# a worker, answer shown in a popup. Kept out of the record/transcribe state machine so
-# the two hotkeys can't fight over the same recorder.
-#
-# Follow-ups: while the answer card is open, the hotkey records a spoken follow-up
-# instead of starting a new capture; Mistral sees the whole conversation. Closing the
-# card ends the conversation. The history snapshot (_vision_turn_history) is taken
-# when recording starts, so closing the card mid-recording doesn't corrupt the turn.
-_vision_active = False
-_vision_recorder = Recorder()
-_vision_image = None
-_vision_messages = None       # conversation history; not None while the card is open
-_vision_turn_history = None   # snapshot of _vision_messages taken at recording start
 
 
 def _mic_preferences() -> list[str | None]:
@@ -158,9 +139,6 @@ def on_toggle() -> None:
     work to a worker - blocking here stalls every key event that comes after it, which
     makes the hotkey feel dead and replays queued presses once the block clears."""
     with _lock:
-        if _vision_active:
-            print("[busy] ignoring hotkey during vision Q&A")
-            return
         if _state in ("idle", "error"):
             _set_state("starting")
             threading.Thread(target=_start_recording, daemon=True).start()
@@ -248,150 +226,6 @@ def _finish_recording() -> None:
             _set_state("idle")
 
 
-def on_vision_toggle() -> None:
-    """VISION_HOTKEY: first press starts a region pick + recording, second press stops
-    and asks Mistral. With the answer card open, it records a spoken follow-up instead
-    of a new capture. Runs on the keyboard listener thread, so slow work goes to
-    workers - except the region overlay, which must run on the Tk thread."""
-    global _vision_active, _vision_turn_history
-    with _lock:
-        if _vision_active:
-            _vision_active = False
-            _set_state("transcribing")
-            threading.Thread(target=_finish_vision, daemon=True).start()
-        elif _is_busy() or _state not in ("idle", "error"):
-            print(f"[busy] ignoring vision hotkey while {_state}")
-        elif _vision_messages is not None:
-            # Conversation open: follow-up question, no new screenshot needed.
-            _vision_active = True
-            _vision_turn_history = list(_vision_messages)
-            _set_state("starting", "speak your follow-up")
-            window.answer_status("recording your follow-up...")
-            threading.Thread(target=_start_vision_recording, daemon=True).start()
-        else:
-            _vision_active = True
-            _vision_turn_history = None
-            _set_state("selecting", "select a screen region")
-            window.request_vision()
-
-
-def _vision_conversation_closed() -> None:
-    """The answer card was closed: the Mistral conversation is over."""
-    global _vision_messages
-    with _lock:
-        _vision_messages = None
-    print("[vision] conversation closed")
-
-
-def _vision_select_region() -> None:
-    """Runs on the Tk thread: overlay, screenshot, then recording on a worker."""
-    global _vision_image
-    box = vision.select_region(window.tk_root())
-    if box is None:
-        print("[vision] region selection cancelled")
-        with _lock:
-            global _vision_active
-            _vision_active = False
-            _set_state("idle")
-        return
-    _vision_image = vision.capture_region(box)
-    print(f"[vision] captured region {box} ({_vision_image.width}x{_vision_image.height})")
-    threading.Thread(target=_start_vision_recording, daemon=True).start()
-
-
-def _start_vision_recording() -> None:
-    _vision_recorder.device = _selected_device
-    try:
-        _vision_recorder.start()
-    except Exception as e:
-        print(f"[error] could not open mic for vision Q&A: {e}")
-        window.show_message("SprachEmpfänger vision", f"Could not open mic: {e}")
-        with _lock:
-            global _vision_active
-            _vision_active = False
-            _set_state("error", str(e))
-        return
-    what = "follow-up" if _vision_turn_history is not None else "question"
-    print(f"[vision] recording your {what}... press the hotkey again to send.")
-    with _lock:
-        _set_state("recording", "speak your question")
-
-
-def _finish_vision() -> None:
-    """Stops the recording and hands the spoken question to the shared turn logic."""
-    try:
-        audio = _vision_recorder.stop()
-        question = transcribe(audio)
-        print(f"[vision] question: {question!r}")
-    except Exception as e:
-        print(f"[error] vision Q&A failed: {e}")
-        if _vision_messages is not None and window.answer_card_open():
-            window.answer_status(f"Error: {e}", error=True)
-            with _lock:
-                _set_state("idle")
-        else:
-            window.show_answer("SprachEmpfänger vision", f"Error: {e}", error=True,
-                               on_closed=_vision_conversation_closed,
-                               on_submit=_vision_submit)
-            with _lock:
-                _set_state("error", str(e))
-        return
-    _vision_answer_question(question, _vision_turn_history)
-
-
-def _vision_submit(question: str) -> None:
-    """A typed follow-up from the answer card's input row; runs on the Tk thread,
-    so the network call goes to a worker like everywhere else."""
-    global _vision_turn_history
-    with _lock:
-        if _vision_active or _is_busy():
-            window.answer_status("busy - wait for the current question", error=True)
-            return
-        if _vision_messages is None and _vision_image is None:
-            return  # nothing to ask about; the card is stale
-        _vision_turn_history = list(_vision_messages) if _vision_messages else None
-        _set_state("transcribing", "asking Mistral...")
-    print(f"[vision] typed question: {question!r}")
-    threading.Thread(target=_vision_answer_question,
-                    args=(question, _vision_turn_history), daemon=True).start()
-
-
-def _vision_answer_question(question: str, history) -> None:
-    """One turn, shared by spoken and typed questions: sends it with its history
-    and shows Mistral's reply in the answer card."""
-    global _vision_messages
-    try:
-        if history is None:
-            messages = vision.first_turn_messages(_vision_image, question)
-        else:
-            if not question.strip():
-                raise RuntimeError("didn't hear a follow-up question - try again")
-            messages = history + [vision.followup_message(question)]
-        window.answer_status("asking Mistral...")
-        answer = vision.chat(messages)
-        print(f"[vision] answer: {answer!r}")
-        _vision_messages = messages + [vision.answer_message(answer)]
-        window.show_answer("Mistral answer", answer,
-                           on_closed=_vision_conversation_closed,
-                           on_submit=_vision_submit)
-    except Exception as e:
-        print(f"[error] vision Q&A failed: {e}")
-        if _vision_messages is not None and window.answer_card_open():
-            # A follow-up failed; keep the conversation and show why in the card.
-            window.answer_status(f"Error: {e}", error=True)
-            with _lock:
-                _set_state("idle")
-        else:
-            window.show_answer("SprachEmpfänger vision", f"Error: {e}", error=True,
-                               on_closed=_vision_conversation_closed,
-                               on_submit=_vision_submit)
-            with _lock:
-                _set_state("error", str(e))
-        return
-    with _lock:
-        _set_state("idle")
-
-
 def _list_mics() -> list[str]:
     # Under the same lock as selection: listing while PortAudio is being re-initialised
     # raises "PortAudio not initialized".
@@ -405,7 +239,6 @@ window = SettingsWindow(
     on_mic_change=_on_mic_change,
     resolve=_resolve,
     is_busy=_is_busy,
-    vision_handler=_vision_select_region if config.VISION_ENABLED else None,
 )
 tray = TrayIcon(on_quit=lambda: os._exit(0), on_open=window.request_show)
 
@@ -441,14 +274,12 @@ def main() -> None:
     # seconds and the several-hundred-MB download happens where the UI can report it
     # rather than during a silent startup.
     _select_mic()
-    keyboard.add_hotkey(config.TOGGLE_HOTKEY, on_toggle)
-    print(f"Ready. Press {config.TOGGLE_HOTKEY} to start/stop recording.")
+    hotkeys.register(on_toggle)
+    print(f"Ready. Press {hotkeys.current()} to start/stop recording.")
     print(f"Model '{model_size()}' will load on the first press "
           f"({'on disk' if models.is_installed(model_size()) else 'needs downloading'}).")
-    if config.VISION_ENABLED:
-        keyboard.add_hotkey(config.VISION_HOTKEY, on_vision_toggle)
-        print(f"Press {config.VISION_HOTKEY} to screenshot a region and ask Mistral about it.")
     print("Left-click the tray icon for settings. Ctrl+C to quit.")
+    print(f"Version {version.CURRENT or 'unknown'}.")
 
     try:
         window.run()  # Tk main loop; keeps the process alive

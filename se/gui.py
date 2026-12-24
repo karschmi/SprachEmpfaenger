@@ -8,65 +8,67 @@ touching widgets directly from the tray thread would crash.
 Everything the user sees is German; the code, comments and log stay English.
 """
 
+import ctypes
+import os
 import re
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import messagebox, ttk
 
-from se import config, models, settings, theme, transcribe, vocabulary
+from PIL import Image, ImageTk
+
+from se import (
+    config,
+    hotkeys,
+    models,
+    paths,
+    settings,
+    theme,
+    transcribe,
+    update,
+    version,
+    vocabulary,
+)
 
 # The combobox entry that means "follow config.MIC_DEVICE_NAMES" rather than a named
 # device. Matched by prefix in _selected_mic(), so it lives here rather than inline.
 _AUTO_PREFIX = "Automatisch"
 
-# No auto-detect entry: Whisper's language detection costs a pass over the audio
-# before the real one, which is a second or two added to every single utterance.
-_LANGUAGES = [
-    ("Deutsch", "de"),
-    ("Englisch", "en"),
-]
 
 _HELP = """
-# So benutzt du SprachEmpfänger
+## So diktierst du
 
-SprachEmpfänger schreibt für dich mit: du hältst eine Taste, sprichst, und der Text
-erscheint dort, wo gerade dein Cursor blinkt - in einer E-Mail, in Word, im
-Browser, überall.
+Erst in das Textfeld klicken, in das der Text soll.
 
-## In drei Schritten
+{keys}
 
-- Klicke in das Feld, in das der Text soll.
-- Drücke **Strg + <** und sprich ganz normal.
-- Drücke **Strg + <** noch einmal. Nach einem Moment steht der Text da.
+Der Text erscheint dort, wo gerade dein Cursor blinkt - in einer E-Mail, in Word,
+im Browser, überall. Nach dem zweiten Druck dauert es einen Moment, dann steht er da.
 
-Die Taste `<` liegt links unten neben dem `Y`.
+## Icon in der Taskleiste
 
-## Das Symbol unten rechts
-
-Neben der Uhr sitzt ein kleiner Macintosh. Die Farbe seines Bildschirms sagt,
-was SprachEmpfänger tut:
+Die Farbe des Bildschirms sagt, was SprachEmpfänger tut:
 
 - **Grün** - bereit, du kannst sprechen.
 - **Rot** - nimmt gerade auf.
-- **Gelb** - schreibt mit, einen Moment noch.
-- **Gold** - lädt zum ersten Mal das Sprachmodell herunter.
-- **Dunkelrot** - etwas klemmt. Fahre mit der Maus darüber, dort steht was.
+- **Orange** - arbeitet gerade: schreibt mit, startet oder lädt das Sprachmodell.
+- **Schwarz** - etwas klemmt. Fahre mit der Maus darüber, dort steht was.
 
 Ein Klick auf das Symbol öffnet dieses Fenster. Ein Rechtsklick beendet SprachEmpfänger.
+"""
 
-## Wenn nichts passiert
+_TROUBLE = """
+## Es passiert nichts
 
 - Steht der Cursor wirklich in einem Textfeld? SprachEmpfänger tippt dorthin, wo du
   vorher geklickt hast.
 - Ist unter **Mikrofon** das richtige Gerät gewählt?
-- Beim allerersten Mal lädt SprachEmpfänger das Sprachmodell herunter. Das dauert ein
-  paar Minuten und braucht Internet - danach nie wieder.
 
-## Dauert es zu lange?
+## Es dauert zu lange
 
-Wähle unter **Modell** ein kleineres. *Klein* ist schneller, *Mittel* trifft
-mehr. Du kannst jederzeit wechseln; nicht mehr gebrauchte Modelle lassen sich
-dort auch löschen.
+Wähle unter **Einstellungen** bei **Sprachmodell** ein kleineres. Du kannst jederzeit wechseln; nicht mehr
+gebrauchte Modelle lassen sich dort auch löschen.
 """
 
 # Inline markdown: **bold**, `code`, *italic*, [label](url) - bold first so it wins **...**.
@@ -95,7 +97,8 @@ def _insert_inline(body: "tk.Text", text: str, tags: tuple = ()) -> None:
             body.insert("end", part, tuple(tags))
 
 
-def _render_markdown(body: "tk.Text", text: str, unit: int) -> None:
+def _render_markdown(body: "tk.Text", text: str, unit: int,
+                     embeds: dict | None = None) -> None:
     """Replaces the Text widget's content with text rendered as markdown.
 
     Stdlib-only subset: #-headings, **bold**, *italic*, `code`, fenced code
@@ -138,6 +141,10 @@ def _render_markdown(body: "tk.Text", text: str, unit: int) -> None:
         if not stripped:
             body.insert("end", "\n")
             continue
+        if embeds and stripped in embeds:
+            body.window_create("end", window=embeds[stripped](body))
+            body.insert("end", "\n")
+            continue
         heading = _MD_HEADING.match(stripped)
         if heading:
             _insert_inline(body, heading.group(2), (f"h{min(len(heading.group(1)), 3)}",))
@@ -171,9 +178,6 @@ class _Card(tk.Toplevel):
 
     Drag the title bar to move it, exactly as a System 1 window moved - the OS chrome
     is switched off, so the bar is the only handle it has.
-
-    The base for both the vision answer popup and the download progress popup, which
-    otherwise duplicated all of the chrome.
     """
 
     def __init__(self, root, title: str, width: int = 560):
@@ -253,146 +257,45 @@ class _ProgressCard(_Card):
         self._detail.config(text=text)
 
 
-class _CardPopup(_Card):
-    """The window vision answers and errors appear in.
-
-    Draggable by its title bar, Esc closes. The input row sends a typed follow-up
-    question via on_submit; spoken follow-ups use the hotkey.
-    """
-
-    _PLACEHOLDER = "Nächste Frage eingeben…"
-
-    def __init__(self, root, title: str, text: str,
-                 on_closed=None, on_submit=None):
-        super().__init__(root, title, width=1100)
-        u = self._u
-        self._on_closed = on_closed
-        self._on_submit = on_submit
-        self._closed = False
-        self._placeholder = True
-
-        # --- body ---------------------------------------------------------------
-        body = tk.Frame(self._card, bg=theme.PAPER)
-        body.pack(fill="both", expand=True, padx=2 * u, pady=u // 2)
-        self._body = tk.Text(body, bg=theme.PAPER, fg=theme.INK, wrap="word", bd=0,
-                             highlightthickness=0, padx=2, pady=2,
-                             font=theme.font("body", 10), insertbackground=theme.INK)
-        self._set_body(text)
-        self._body.configure(state="disabled")
-        scrollbar = tk.Scrollbar(body, command=self._body.yview,
-                                 **theme.scrollbar_options())
-        self._body.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side="right", fill="y")
-        self._body.pack(side="left", fill="both", expand=True)
-        self._body.bind("<Button-4>", lambda e: self._body.yview_scroll(-2, "units"))
-        self._body.bind("<Button-5>", lambda e: self._body.yview_scroll(2, "units"))
-
-        # --- typed follow-up input ------------------------------------------------
-        row = tk.Frame(self._card, bg=theme.PAPER)
-        row.pack(fill="x", padx=2 * u, pady=(u // 2, 0))
-        self._entry = tk.Entry(row, bg=theme.FIELD, fg=theme.INK, bd=0,
-                               highlightthickness=1,
-                               highlightbackground=theme.RULE,
-                               highlightcolor=theme.INK,
-                               font=theme.font("body", 10), insertbackground=theme.INK)
-        self._entry.pack(side="left", fill="x", expand=True, ipady=u // 4)
-        send = theme.push_button(row, "Senden", self._submit, default=True)
-        send.pack(side="left", padx=(u, 0))
-        self._entry.insert(0, self._PLACEHOLDER)
-        self._entry.config(fg=theme.INK_SOFT)
-        self._entry.bind("<FocusIn>", lambda _e: self._clear_placeholder())
-        self._entry.bind("<FocusOut>", lambda _e: self._set_placeholder())
-        self._entry.bind("<Return>", self._submit)
-
-        # --- footer ---------------------------------------------------------------
-        footer = tk.Frame(self._card, bg=theme.PAPER)
-        footer.pack(fill="x", padx=2 * u, pady=(u // 2, u))
-        self._status = tk.Label(footer, text="", bg=theme.PAPER, fg=theme.INK_SOFT,
-                                font=theme.font("body", 9))
-        self._status.pack(side="left")
-        theme.push_button(footer, "Schließen", self.destroy).pack(side="right")
-
-        self.focus_force()
-        self._size_to_content()
-
-    def _size_to_content(self) -> None:
-        # Height in lines of text (the widget's own unit), so the window ends up sized
-        # by what the widgets actually need at the current DPI - fixed pixel estimates
-        # cut the footer off on HiDPI screens.
-        lines = int(self._body.index("end-1c").split(".")[0])
-        self._body.configure(height=max(1, min(lines + 1, 16)))
-        self._place()
-
-    def _set_body(self, text: str) -> None:
-        """(Re)renders the answer as markdown; the Text stays read-only."""
-        self._body.configure(state="normal")
-        _render_markdown(self._body, text.strip(), self._u)
-        self._body.configure(state="disabled")
-
-    def _clear_placeholder(self) -> None:
-        if self._placeholder:
-            self._placeholder = False
-            self._entry.delete(0, "end")
-            self._entry.config(fg=theme.INK)
-
-    def _set_placeholder(self) -> None:
-        if not self._entry.get():
-            self._placeholder = True
-            self._entry.config(fg=theme.INK_SOFT)
-            self._entry.insert(0, self._PLACEHOLDER)
-
-    def _submit(self, _e=None) -> None:
-        if self._placeholder:
-            return
-        question = self._entry.get().strip()
-        if question and self._on_submit is not None:
-            self._entry.delete(0, "end")
-            self._set_placeholder()
-            self._on_submit(question)
-
-    def set_status(self, text: str, error: bool = False) -> None:
-        """A muted one-liner in the footer: recording/asking state or errors."""
-        self._status.config(text=text, fg=theme.INK if error else theme.INK_SOFT)
-
-    def update_answer(self, title: str, text: str, error: bool = False) -> None:
-        """Replaces the shown answer when a follow-up question gets its reply."""
-        self._titlebar.set_title(title)
-        self._set_body(text)
-        self._status.config(text="")
-        self._size_to_content()
-
-    def destroy(self) -> None:
-        if not self._closed:
-            self._closed = True
-            if self._on_closed is not None:
-                self._on_closed()
-        super().destroy()
+def _claim_taskbar_identity() -> None:
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SprachEmpfaenger")
+    except Exception as e:
+        print(f"[warn] could not set the taskbar identity: {e}")
 
 
 class SettingsWindow:
     """Owns the Tk main loop. Construct on the main thread, then call run()."""
 
-    def __init__(self, list_mics, auto_label, on_mic_change, resolve, is_busy,
-                 vision_handler=None):
+    def __init__(self, list_mics, auto_label, on_mic_change, resolve, is_busy):
         self._list_mics = list_mics
         self._auto_label = auto_label
         self._on_mic_change = on_mic_change
         self._resolve = resolve  # refreshes devices under the app's lock
         self._is_busy = is_busy
-        self._vision_handler = vision_handler  # runs on the Tk thread
-        self._answer_card = None  # the open _CardPopup, if any
         self._progress_card = None  # the open _ProgressCard, if any
         self._show_request = threading.Event()
-        self._vision_request = threading.Event()
         self._quit_request = threading.Event()
         self._downloading = set()  # model names with a download in flight
 
+        _claim_taskbar_identity()
         self._root = tk.Tk()
         self._root.title("SprachEmpfänger")
         self._root.protocol("WM_DELETE_WINDOW", self._hide)
+        self._icon_image = None
+        if paths.ICON_PATH.exists():
+            try:
+                self._root.iconbitmap(default=str(paths.ICON_PATH))
+                self._icon_image = ImageTk.PhotoImage(
+                    Image.open(paths.ICON_PATH).convert("RGBA"))
+                self._root.iconphoto(True, self._icon_image)
+            except Exception as e:
+                print(f"[warn] could not set the window icon: {e}")
         theme.apply(self._root)  # also establishes theme.scale() for this display
         # Wide enough for the model table's four columns without a horizontal scrollbar,
-        # tall enough that the Hilfe tab shows more than two paragraphs.
+        # tall enough that the How-to tab shows more than two paragraphs.
         self._root.geometry(f"{theme.scale(820)}x{theme.scale(650)}")
         self._root.minsize(theme.scale(760), theme.scale(560))
         self._u = _unit(self._root)
@@ -421,10 +324,11 @@ class SettingsWindow:
 
         notebook = ttk.Notebook(outer)
         notebook.pack(fill="both", expand=True)
-        self._build_mic_tab(notebook)
-        self._build_model_tab(notebook)
-        self._build_words_tab(notebook)
         self._build_help_tab(notebook)
+        self._build_trouble_tab(notebook)
+        self._build_settings_tab(notebook)
+        self._build_words_tab(notebook)
+        self._build_update_tab(notebook)
 
         footer = ttk.Frame(outer)
         footer.pack(fill="x", pady=(u, 0))
@@ -460,9 +364,41 @@ class SettingsWindow:
         notebook.add(frame, text=label)
         return frame
 
-    def _build_mic_tab(self, notebook: ttk.Notebook) -> None:
+    def _scrolling_tab(self, notebook: ttk.Notebook, label: str) -> ttk.Frame:
         u = self._u
-        tab = self._tab(notebook, "Mikrofon")
+        holder = ttk.Frame(notebook)
+        notebook.add(holder, text=label)
+
+        canvas = tk.Canvas(holder, bg=theme.PAPER, highlightthickness=0, bd=0)
+        bar = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+
+        frame = ttk.Frame(canvas, padding=(u + 4, u + 4))
+        window = canvas.create_window(0, 0, window=frame, anchor="nw")
+        frame.bind("<Configure>",
+                   lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(window, width=e.width))
+
+        def wheel(event):
+            if not isinstance(event.widget, ttk.Treeview):
+                canvas.yview_scroll(-event.delta // 120, "units")
+
+        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", wheel))
+        canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
+        return frame
+
+    def _build_settings_tab(self, notebook: ttk.Notebook) -> None:
+        tab = self._scrolling_tab(notebook, "Einstellungen")
+        self._build_mic_section(tab)
+        self._build_hotkey_section(tab)
+        self._build_language_section(tab)
+        self._build_model_section(tab)
+
+    def _build_mic_section(self, tab: ttk.Frame) -> None:
+        u = self._u
         body = self._section(
             tab, "Mikrofon",
             "Welches Mikrofon SprachEmpfänger benutzt. „Automatisch“ nimmt das eingebaute.",
@@ -476,48 +412,31 @@ class SettingsWindow:
         buttons.pack(fill="x", pady=(u, 2 * u))
         ttk.Button(buttons, text="Neu suchen", command=self._rescan).pack(side="left")
 
-        # The hotkey lives here rather than only in the Hilfe tab: this is the first tab
-        # the window opens on, and it is the one thing a new user has to know.
-        keys = self._section(tab, "So diktierst du",
-                             "Erst in das Textfeld klicken, in das der Text soll.")
-        row = ttk.Frame(keys)
-        row.pack(fill="x", pady=(u // 2, 0))
-        self._key_cap(row, config.TOGGLE_HOTKEY)
-        ttk.Label(row, text="drücken, sprechen, noch einmal drücken.",
-                  style="TLabel").pack(side="left", padx=u)
-        ttk.Label(keys, style="Hint.TLabel", justify="left", wraplength=theme.scale(620),
-                  text="Die Taste „<“ liegt links unten neben dem „Y“. Der kleine "
-                       "Macintosh neben der Uhr zeigt, was gerade passiert: grüner "
-                       "Bildschirm bereit, roter nimmt auf, gelber schreibt mit."
-                  ).pack(fill="x", pady=(u, 0))
-
     def _key_cap(self, parent, hotkey: str) -> None:
         """Draws a hotkey as pressable-looking caps: Strg + <."""
         u = self._u
-        for index, key in enumerate(hotkey.split("+")):
+        for index, label in enumerate(hotkeys.key_labels(hotkey)):
             if index:
                 tk.Label(parent, text="+", bg=theme.PAPER, fg=theme.INK_SOFT,
                          font=theme.font("body", 11)).pack(side="left", padx=u // 3)
-            label = {"ctrl": "Strg", "alt": "Alt", "shift": "Umschalt"}.get(
-                key.strip().lower(), key.strip())
             tk.Label(parent, text=label, bg=theme.PAPER, fg=theme.INK,
                      font=theme.font("display", 12, "bold"),
                      padx=u, pady=u // 3,
                      relief="solid", bd=1, highlightbackground=theme.INK,
                      ).pack(side="left")
 
-    def _build_model_tab(self, notebook: ttk.Notebook) -> None:
+    def _build_language_section(self, tab: ttk.Frame) -> None:
         u = self._u
-        tab = self._tab(notebook, "Modell")
-
-        lang_body = self._section(tab, "Sprache", "In welcher Sprache gesprochen wird.",
-                                  expand=False)
-        self._language = ttk.Combobox(lang_body, state="readonly", width=28,
-                                      values=[label for label, _code in _LANGUAGES],
+        body = self._section(tab, "Sprache", "In welcher Sprache gesprochen wird.",
+                             expand=False)
+        self._language = ttk.Combobox(body, state="readonly", width=28,
+                                      values=[label for label, _code in config.LANGUAGES],
                                       font=theme.font("body", 10))
         self._language.pack(anchor="w", pady=(0, u + u // 2))
         self._language.bind("<<ComboboxSelected>>", lambda _e: self._apply_language())
 
+    def _build_model_section(self, tab: ttk.Frame) -> None:
+        u = self._u
         body = self._section(
             tab, "Sprachmodell",
             "Größere Modelle verstehen mehr, brauchen aber länger und mehr Platz. "
@@ -569,63 +488,186 @@ class SettingsWindow:
         self._terms = tk.Text(body, height=10, wrap="none", **theme.text_widget_options())
         self._terms.pack(fill="both", expand=True)
 
+    def _build_update_tab(self, notebook: ttk.Notebook) -> None:
+        u = self._u
+        tab = self._tab(notebook, "Updates")
+        body = self._section(
+            tab, "Updates",
+            "SprachEmpfänger sucht von sich aus nicht nach Updates. Hier fragt es auf "
+            "Knopfdruck bei GitHub nach, ob es eine neuere Version gibt.",
+            expand=False)
+
+        self._update_page = ""
+        ttk.Label(body, text=f"Installierte Version: {version.CURRENT or 'unbekannt'}"
+                  ).pack(anchor="w", pady=(0, u))
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+        self._update_button = ttk.Button(buttons, text="Nach Updates suchen",
+                                         command=self._look_for_update)
+        self._update_button.pack(side="left")
+        self._update_download = ttk.Button(buttons, text="Download-Seite öffnen",
+                                           command=self._open_update_page)
+        self._update_download.pack(side="left", padx=u)
+        self._update_download.state(["disabled"])
+
+        self._update_note = ttk.Label(body, style="Hint.TLabel", justify="left",
+                                      wraplength=theme.scale(620), text="")
+        self._update_note.pack(fill="x", pady=(u, 0))
+
+    def _look_for_update(self) -> None:
+        self._update_button.state(["disabled"])
+        self._update_download.state(["disabled"])
+        self._update_note.config(text="Suche…")
+
+        def look():
+            try:
+                tag, page = update.latest_release()
+                newer, error = update.is_newer(tag), ""
+            except Exception as e:
+                tag, page, newer, error = "", "", False, str(e)
+            self._root.after(0, lambda: self._finish_update_check(tag, page, newer, error))
+
+        threading.Thread(target=look, daemon=True).start()
+
+    def _finish_update_check(self, tag: str, page: str, newer: bool, error: str) -> None:
+        self._update_button.state(["!disabled"])
+        self._update_page = page if newer else ""
+        if error:
+            self._update_note.config(text=f"Die Suche hat nicht geklappt: {error}")
+        elif newer:
+            self._update_note.config(
+                text=f"Version {tag.lstrip('vV')} steht bereit. „Download-Seite öffnen“ "
+                     f"lädt den Installer im Browser - danach einfach ausführen, die "
+                     f"Einstellungen bleiben erhalten.")
+            self._update_download.state(["!disabled"])
+        elif tag:
+            self._update_note.config(text="SprachEmpfänger ist auf dem neuesten Stand.")
+        else:
+            self._update_note.config(
+                text="Auf GitHub ist noch keine Version veröffentlicht.")
+
+    def _open_update_page(self) -> None:
+        if self._update_page:
+            webbrowser.open(self._update_page)
+
     def _build_help_tab(self, notebook: ttk.Notebook) -> None:
-        tab = self._tab(notebook, "Hilfe")
-        body = ttk.Frame(tab)
+        tab = self._tab(notebook, "How to")
+        self._help_body = self._scrolling_text(tab)
+        self._render_help()
+
+    def _build_trouble_tab(self, notebook: ttk.Notebook) -> None:
+        tab = self._tab(notebook, "Probleme")
+        body = self._scrolling_text(tab)
+        _render_markdown(body, _TROUBLE.strip(), self._u)
+        body.configure(state="disabled")
+
+    def _scrolling_text(self, parent) -> "tk.Text":
+        body = ttk.Frame(parent)
         body.pack(fill="both", expand=True)
         text = tk.Text(body, wrap="word", **theme.text_widget_options())
         scrollbar = ttk.Scrollbar(body, command=text.yview)
         text.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         text.pack(side="left", fill="both", expand=True)
-        _render_markdown(text, _HELP.strip(), self._u)
-        text.configure(state="disabled")
         text.bind("<Button-4>", lambda _e: text.yview_scroll(-2, "units"))
         text.bind("<Button-5>", lambda _e: text.yview_scroll(2, "units"))
+        return text
+
+    def _render_help(self) -> None:
+        text = _HELP.strip().replace("{hotkey}", hotkeys.pretty())
+        self._help_body.configure(state="normal")
+        _render_markdown(self._help_body, text, self._u, {"{keys}": self._help_key_row})
+        self._help_body.configure(state="disabled")
+
+    def _help_key_row(self, parent) -> "tk.Frame":
+        row = tk.Frame(parent, bg=theme.PAPER)
+        self._key_cap(row, hotkeys.current())
+        tk.Label(row, text="drücken, sprechen, noch einmal drücken.",
+                 bg=theme.PAPER, fg=theme.INK,
+                 font=theme.font("body", 10)).pack(side="left", padx=self._u)
+        return row
+
+    def _build_hotkey_section(self, tab: ttk.Frame) -> None:
+        u = self._u
+        body = self._section(
+            tab, "Hotkey",
+            "Die Tastenkombination, die eine Aufnahme startet und wieder beendet.",
+            expand=False)
+
+        self._hotkey_row = ttk.Frame(body)
+        self._hotkey_row.pack(fill="x", pady=(u // 2, u))
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+        self._hotkey_button = ttk.Button(buttons, text="Neue Kombination aufnehmen",
+                                         command=self._capture_hotkey)
+        self._hotkey_button.pack(side="left")
+        ttk.Button(buttons, text="Standard wiederherstellen",
+                   command=self._reset_hotkey).pack(side="left", padx=u)
+
+        self._hotkey_note = ttk.Label(body, style="Hint.TLabel", justify="left",
+                                      wraplength=theme.scale(620), text="")
+        self._hotkey_note.pack(fill="x", pady=(u, 0))
+        self._refresh_hotkey()
+
+    def _refresh_hotkey(self, note: str = "") -> None:
+        for widget in self._hotkey_row.winfo_children():
+            widget.destroy()
+        self._key_cap(self._hotkey_row, hotkeys.current())
+        self._hotkey_note.config(
+            text=note or "Mindestens eine Zusatztaste (Strg, Alt, Umschalt) muss dabei "
+                         "sein, sonst löst der Hotkey beim normalen Tippen aus. "
+                         "Funktionstasten wie F9 gehen auch allein.")
+        self._render_help()
+
+    def _capture_hotkey(self) -> None:
+        self._hotkey_button.state(["disabled"])
+        self._hotkey_note.config(text="Drücke jetzt die gewünschte Tastenkombination.")
+
+        def read():
+            try:
+                combination, error = hotkeys.read_new(), None
+            except Exception as e:
+                combination, error = None, str(e)
+            self._root.after(0, lambda: self._finish_hotkey(combination, error))
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def _finish_hotkey(self, combination: str | None, error: str | None) -> None:
+        self._hotkey_button.state(["!disabled"])
+        if error or not combination:
+            self._refresh_hotkey(f"Hat nicht geklappt: {error or 'nichts erkannt'}")
+            return
+        if combination.strip().lower() in ("esc", "escape"):
+            self._refresh_hotkey("Abgebrochen, der Hotkey bleibt wie er war.")
+            return
+        if not hotkeys.is_safe(combination):
+            self._refresh_hotkey(
+                f"„{hotkeys.pretty(combination)}“ allein würde beim Tippen "
+                "auslösen - nimm Strg, Alt oder Umschalt dazu.")
+            return
+        try:
+            hotkeys.apply(combination)
+        except Exception as e:
+            self._refresh_hotkey(f"„{combination}“ geht nicht: {e}")
+            return
+        self._refresh_hotkey(f"Gespeichert. Ab sofort startet {hotkeys.pretty()} "
+                             "die Aufnahme.")
+
+    def _reset_hotkey(self) -> None:
+        try:
+            hotkeys.apply(config.TOGGLE_HOTKEY)
+        except Exception as e:
+            self._refresh_hotkey(f"Ging nicht: {e}")
+            return
+        self._refresh_hotkey(f"Zurückgesetzt auf {hotkeys.pretty()}.")
 
     # --- cross-thread entry points -------------------------------------------
 
     def request_show(self) -> None:
         """Safe to call from the tray thread."""
         self._show_request.set()
-
-    def request_vision(self) -> None:
-        """Safe to call from any thread; the Tk thread runs the region overlay."""
-        self._vision_request.set()
-
-    def tk_root(self):
-        """The Tk root, for overlays that must be built on the Tk thread."""
-        return self._root
-
-    def show_message(self, title: str, text: str) -> None:
-        """Safe to call from any thread; shows a popup on the Tk thread."""
-        self._root.after(0, lambda: messagebox.showinfo(title, text, parent=self._root))
-
-    def show_answer(self, title: str, text: str, error: bool = False,
-                    on_closed=None, on_submit=None) -> None:
-        """Safe to call from any thread; shows the styled answer card on the Tk
-        thread. If a card is already open, its content is replaced (follow-up)."""
-        def run():
-            card = self._answer_card
-            if card is not None and card.winfo_exists():
-                card.update_answer(title, text, error)
-            else:
-                self._answer_card = _CardPopup(
-                    self._root, title, text,
-                    on_closed=on_closed, on_submit=on_submit)
-        self._root.after(0, run)
-
-    def answer_status(self, text: str, error: bool = False) -> None:
-        """Safe to call from any thread; one-liner status in the open answer card."""
-        def run():
-            card = self._answer_card
-            if card is not None and card.winfo_exists():
-                card.set_status(text, error)
-        self._root.after(0, run)
-
-    def answer_card_open(self) -> bool:
-        card = self._answer_card
-        return card is not None and card.winfo_exists()
 
     # --- download progress, driven from worker threads ------------------------
 
@@ -676,9 +718,6 @@ class SettingsWindow:
         if self._show_request.is_set():
             self._show_request.clear()
             self._present()
-        if self._vision_request.is_set() and self._vision_handler is not None:
-            self._vision_request.clear()
-            self._vision_handler()
         self._root.after(150, self._poll)
 
     # --- behaviour ------------------------------------------------------------
@@ -700,8 +739,8 @@ class SettingsWindow:
         self._mic.set(selected if selected in names else auto)
 
         code = transcribe.language()
-        self._language.set(next((label for label, c in _LANGUAGES if c == code),
-                                _LANGUAGES[0][0]))
+        self._language.set(next((label for label, c in config.LANGUAGES if c == code),
+                                config.LANGUAGES[0][0]))
 
         self._terms.delete("1.0", "end")
         self._terms.insert("1.0", "\n".join(vocabulary.TERMS))
@@ -731,7 +770,7 @@ class SettingsWindow:
 
     def _apply_language(self) -> None:
         label = self._language.get()
-        code = next((c for text, c in _LANGUAGES if text == label), "de")
+        code = next((c for text, c in config.LANGUAGES if text == label), "de")
         settings.set_many(language=code)
         print(f"[language] {code}")
         self._status.config(text=f"Sprache: {label}")

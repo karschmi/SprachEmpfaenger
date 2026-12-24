@@ -57,9 +57,9 @@ $bundleMb = [math]::Round((Get-ChildItem "dist\SE" -Recurse -File |
     Measure-Object -Sum Length).Sum / 1MB, 0)
 Write-Host "Bundle: dist\SE\  ($bundleMb MB)" -ForegroundColor Green
 
-# The developer's own settings must never ship: they carry a personal mic name,
-# vocabulary and possibly a Mistral API key. The .iss excludes it too; this is a
-# belt-and-braces check, because the consequence of getting it wrong is a leaked key.
+# The developer's own settings must never ship: they carry a personal mic name and
+# vocabulary, and would overwrite the user's own. The .iss excludes it too; this is a
+# belt-and-braces check.
 $stray = "dist\SE\settings.json"
 if (Test-Path $stray) {
     Remove-Item $stray -Force

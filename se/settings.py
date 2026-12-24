@@ -15,7 +15,7 @@ _DEFAULTS: dict = {
     "terms": None,           # None = use vocabulary.DEFAULT_TERMS
     "whisper_model": None,   # None = use config.WHISPER_MODEL_SIZE; per-machine override
     "language": None,        # "de"/"en"; None = config.WHISPER_LANGUAGE
-    "mistral_api_key": None, # Mistral API key; MISTRAL_API_KEY env var also works
+    "hotkey": None,          # None = config.TOGGLE_HOTKEY
 }
 
 _data: dict = dict(_DEFAULTS)

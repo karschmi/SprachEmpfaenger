@@ -61,7 +61,8 @@ def language() -> str:
     even starts, and dictation is the one case where the language is known in advance.
     """
     chosen = settings.get("language") or config.WHISPER_LANGUAGE
-    return chosen if chosen in ("de", "en") else "de"
+    known = [code for _label, code in config.LANGUAGES]
+    return chosen if chosen in known else "de"
 
 
 def set_model(name: str) -> None:
@@ -124,22 +125,15 @@ def _build(size: str, device: str, compute_type: str) -> WhisperModel:
     return model
 
 
-def load_model(*_args, **_kwargs) -> WhisperModel:
-    """Backwards-compatible alias, used by evaluate.py and the __main__ blocks."""
-    return ensure_model()
-
-
 def transcribe(
     audio: np.ndarray,
     sample_rate: int = TARGET_RATE,
-    use_hotwords: bool = True,
     on_progress=None,
 ) -> str:
     """Transcribes a mono float32 buffer at the given sample rate.
 
-    use_hotwords=False disables the vocabulary biasing, so the evaluation harness can
-    measure what it is actually worth. on_progress is forwarded to ensure_model, for the
-    first call after install where the weights still have to come down.
+    on_progress is forwarded to ensure_model, for the first call after install where the
+    weights still have to come down.
     """
     model = ensure_model(on_progress)
     audio = resample(audio, sample_rate)
@@ -167,7 +161,7 @@ def transcribe(
         audio,
         language=language(),
         vad_filter=True,
-        hotwords=vocabulary.hotwords() if use_hotwords else None,
+        hotwords=vocabulary.hotwords(),
     )
     return " ".join(segment.text.strip() for segment in segments).strip()
 

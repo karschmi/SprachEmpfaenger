@@ -1,8 +1,7 @@
 """Domain vocabulary: bias Whisper toward your jargon.
 
 TERMS are passed to Whisper as `hotwords`, which raises the prior on those spellings
-during decoding. It is soft and probabilistic - it helps, it does not guarantee - so use
-`python -m se.evaluate` to check whether a term actually benefits.
+during decoding. It is soft and probabilistic - it helps, it does not guarantee.
 
 DEFAULT_TERMS below is the starting point; anything edited in the settings window is
 stored in settings.json and wins over it.

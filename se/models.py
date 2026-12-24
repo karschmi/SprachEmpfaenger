@@ -58,11 +58,10 @@ class Model:
 # Curated rather than faster_whisper.available_models(): that list includes superseded
 # large-v1/v2 builds and duplicate aliases, which is a worse menu than no menu.
 CATALOG: list[Model] = [
-    Model("tiny", "Winzig", 75, "sehr schnell, ungenau", True),
-    Model("base", "Klein", 145, "schnell", True),
-    Model("small", "Mittel", 490, "guter Kompromiss", True, recommended=True),
-    Model("medium", "Groß", 1500, "langsam, sehr genau", True),
-    Model("large-v3-turbo", "Sehr groß", 1600, "am genauesten, braucht Geduld", True),
+    Model("small", "Mittel", 490, "guter Kompromiss", True),
+    Model("medium", "Groß", 1500, "langsam, sehr genau", True, recommended=True),
+    Model("large-v3-turbo", "Sehr groß – Turbo", 1600, "fast so genau, halb so langsam", True),
+    Model("large-v3", "Sehr groß – V3", 3090, "am genauesten, braucht Geduld", True),
     Model("distil-small.en", "Mittel (nur Englisch)", 335, "schnell", False),
     Model("distil-medium.en", "Groß (nur Englisch)", 790, "genau", False),
 ]

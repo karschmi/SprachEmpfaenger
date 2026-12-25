@@ -10,10 +10,6 @@ CLAUDE.md
 models/
 hf/
 
-# PyInstaller build output
-build/
+# Build output
 dist/
 se.log
-
-# Inno Setup output
-installer/Output/

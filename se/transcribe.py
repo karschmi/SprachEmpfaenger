@@ -3,7 +3,6 @@
 import glob
 import os
 import site
-import sys
 
 
 def _register_cuda_dlls() -> None:
@@ -12,10 +11,6 @@ def _register_cuda_dlls() -> None:
     Must run before ctranslate2 is imported, or cublas64_12.dll is not found.
     """
     if not hasattr(os, "add_dll_directory"):
-        return
-    if getattr(sys, "frozen", False):
-        # PyInstaller bundle: SE.spec copies the CUDA DLLs into the bundle root.
-        os.add_dll_directory(sys._MEIPASS)
         return
     for site_dir in site.getsitepackages():
         for bin_dir in glob.glob(os.path.join(site_dir, "nvidia", "*", "bin")):

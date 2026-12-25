@@ -11,6 +11,6 @@ Pillow
 
 # GPU transcription (optional, Windows + NVIDIA only). Not installed for the shipped
 # build: they add ~700 MB and config.PREFER_GPU is False. To build a GPU variant,
-# install these, set PREFER_GPU = True and re-enable the DLL copy in SE.spec.
+# install these, set PREFER_GPU = True; se/transcribe.py finds the CUDA DLLs at startup.
 #   nvidia-cublas-cu12
 #   nvidia-cudnn-cu12==9.*
